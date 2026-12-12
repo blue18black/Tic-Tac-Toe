@@ -1,0 +1,13 @@
+# Python
+__pycache__/
+*.pyc
+.pytest_cache/
+.venv/
+
+# 学習成果物
+checkpoints/
+runs/
+*.pt
+
+# 対戦結果ログ
+results/

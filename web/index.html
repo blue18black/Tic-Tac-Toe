@@ -1,0 +1,369 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>まるばつ — AI と対戦</title>
+<style>
+  :root {
+    --bg: #eceae4; --panel: #f8f7f3; --ink: #1d1f24; --muted: #5d6068; --rule: #d3d0c7;
+    --board: #fffdf8; --grid: #2a2d34; --cross: #2457c5; --nought: #d2462c;
+    --win: #f0b429; --accent: #2a2d34; --btn: #ffffff; --shade: #e4e1d9; --focus: #f0b429;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #14161a; --panel: #1d2026; --ink: #eceef2; --muted: #9a9fab; --rule: #333843;
+      --board: #22262d; --grid: #c9ccd4; --cross: #7aa2ff; --nought: #ff8a6e;
+      --accent: #c9ccd4; --btn: #262a31; --shade: #2a2e36;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; min-height: 100vh; background: var(--bg); color: var(--ink);
+    font: 16px/1.6 "Yu Gothic UI", "Hiragino Sans", "Noto Sans JP", system-ui, sans-serif;
+    font-variant-numeric: tabular-nums;
+  }
+  main {
+    --size: min(92vw, calc(100vh - 48px), 600px);
+    max-width: 1040px; margin: 0 auto; padding: 24px;
+    display: grid; grid-template-columns: var(--size) minmax(280px, 340px); gap: 28px; justify-content: center; align-items: start;
+  }
+  h2 { margin: 0; font-size: 15px; font-weight: 600; }
+  button, input { font: inherit; color: inherit; }
+  :focus-visible { outline: 3px solid var(--focus); outline-offset: 2px; }
+
+  /* ---- 盤 */
+  .frame { width: var(--size); aspect-ratio: 1; padding: 5%; background: var(--board); border-radius: 14px; box-shadow: 0 12px 30px rgb(0 0 0 / .12); position: relative; }
+  .coord { position: absolute; color: var(--muted); font-size: 13px; line-height: 1; transform: translate(-50%, -50%); }
+  #board { width: 100%; height: 100%; display: grid; grid-template: repeat(3, 1fr) / repeat(3, 1fr); position: relative; }
+  .cell { position: relative; padding: 0; border: 0 solid var(--grid); background: none; cursor: default; container-type: size; }
+  .cell:nth-child(-n+6) { border-bottom-width: 4px; }
+  .cell:not(:nth-child(3n)) { border-right-width: 4px; }
+  .cell:focus-visible { outline-offset: -6px; z-index: 2; }
+  .cell svg { position: absolute; inset: 16%; width: 68%; height: 68%; overflow: visible; }
+  .cell .x path { stroke: var(--cross); stroke-width: 14; stroke-linecap: round; fill: none; stroke-dasharray: 142; }
+  .cell .o circle { stroke: var(--nought); stroke-width: 13; fill: none; stroke-dasharray: 283; }
+  .cell.fresh .x path { animation: draw .18s ease-out both; }
+  .cell.fresh .x path + path { animation-delay: .14s; }
+  .cell.fresh .o circle { animation: draw-o .3s ease-out both; }
+  @keyframes draw { from { stroke-dashoffset: 142; } to { stroke-dashoffset: 0; } }
+  @keyframes draw-o { from { stroke-dashoffset: 283; } to { stroke-dashoffset: 0; } }
+  .cell.last::after { content: ""; position: absolute; right: 8%; bottom: 8%; width: 7%; height: 7%; border-radius: 50%; background: var(--muted); }
+
+  .legal { cursor: pointer; }
+  .legal:hover::before, .legal:focus-visible::before { content: ""; position: absolute; inset: 10%; border-radius: 12px; background: var(--shade); }
+  .ghost { opacity: 0; transition: opacity .12s; }
+  .legal:hover .ghost, .legal:focus-visible .ghost { opacity: .28; }
+
+  .hint { position: absolute; inset: 10%; display: grid; place-content: center; text-align: center; border-radius: 12px; pointer-events: none; line-height: 1.25; z-index: 1; }
+  .hint b { font-size: 16cqh; font-weight: 700; }
+  .hint small { font-size: 9cqh; color: var(--muted); }
+  .hint.win { background: color-mix(in srgb, var(--cross) 16%, transparent); }
+  .hint.draw { background: var(--shade); }
+  .hint.lose { background: color-mix(in srgb, var(--nought) 16%, transparent); }
+  .hint.best { box-shadow: inset 0 0 0 3px var(--win); }
+
+  #strike { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+  #strike line { stroke: var(--win); stroke-width: 9; stroke-linecap: round; stroke-dasharray: 400; animation: strike .35s .2s ease-out both; }
+  @keyframes strike { from { stroke-dashoffset: 400; } to { stroke-dashoffset: 0; } }
+
+  /* ---- 情報欄 */
+  aside { display: grid; gap: 14px; }
+  section { background: var(--panel); border: 1px solid var(--rule); border-radius: 10px; padding: 14px 16px; }
+  .player { display: grid; grid-template-columns: 26px 1fr; align-items: center; gap: 10px; padding: 6px 8px; margin: 0 -8px; border-radius: 8px; border: 2px solid transparent; }
+  .player.turn { border-color: var(--accent); }
+  .mark { font-size: 24px; font-weight: 700; line-height: 1; text-align: center; }
+  .mark.x { color: var(--cross); } .mark.o { color: var(--nought); }
+  #status { margin: 10px 0 0; font-weight: 600; min-height: 1.6em; }
+  #status.error { color: var(--nought); }
+  #note { margin: 0 0 8px; color: var(--muted); font-size: 14px; min-height: 1.6em; }
+  .row { display: flex; gap: 8px; }
+  .row button, #start { flex: 1; min-height: 44px; padding: 6px 12px; border: 1px solid var(--rule); border-radius: 8px; background: var(--btn); cursor: pointer; }
+  .row button:hover:enabled { border-color: var(--accent); }
+  button:disabled { opacity: .45; cursor: default; }
+  .head { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+  .head label { font-size: 14px; color: var(--muted); display: flex; gap: 6px; align-items: center; cursor: pointer; }
+  .meter { position: relative; height: 12px; border-radius: 6px; margin: 10px 0 4px; overflow: hidden;
+           background: linear-gradient(90deg, var(--nought), var(--shade) 50%, var(--cross)); }
+  .meter i { position: absolute; top: -2px; bottom: -2px; width: 4px; margin-left: -2px; background: var(--ink); border-radius: 2px; transition: left .3s; }
+  .scale { display: flex; justify-content: space-between; font-size: 12px; color: var(--muted); }
+  #eval-text, #exact-text { margin: 2px 0 0; font-size: 15px; min-height: 1.6em; }
+  #exact-text { color: var(--muted); font-size: 14px; }
+  fieldset { border: 0; margin: 10px 0 0; padding: 0; min-width: 0; }
+  legend { font-size: 14px; color: var(--muted); padding: 0; margin-bottom: 4px; }
+  .seg { display: flex; border: 1px solid var(--rule); border-radius: 8px; overflow: hidden; background: var(--btn); }
+  .seg label { flex: 1; position: relative; text-align: center; padding: 8px 2px; cursor: pointer; font-size: 15px; white-space: nowrap; }
+  .seg label + label { border-left: 1px solid var(--rule); }
+  .seg input { position: absolute; opacity: 0; inset: 0; margin: 0; cursor: pointer; }
+  .seg label:has(:checked) { background: var(--accent); color: var(--bg); }
+  .seg label:has(:focus-visible) { outline: 3px solid var(--focus); outline-offset: -3px; }
+  #level-note { margin: 4px 0 10px; font-size: 14px; color: var(--muted); min-height: 1.6em; }
+  #start { width: 100%; background: var(--accent); border-color: var(--accent); color: var(--bg); font-weight: 600; }
+  #start:hover { filter: brightness(1.15); }
+  #kifu { margin: 6px 0 0; font-size: 14px; color: var(--muted); min-height: 1.6em; }
+
+  @media (max-width: 820px) {
+    main { --size: min(calc(100vw - 24px), 520px); grid-template-columns: var(--size); padding: 12px; gap: 14px; }
+  }
+  @media (prefers-reduced-motion: reduce) { .cell.fresh *, #strike line, .meter i { animation: none !important; transition: none; } }
+</style>
+</head>
+<body>
+<main>
+  <div class="frame" id="frame">
+    <div id="board" role="group" aria-label="まるばつの盤"></div>
+  </div>
+  <aside>
+    <section aria-label="対局の状況">
+      <div class="player" id="p-cross"><span class="mark x">×</span><span>先手（<span id="who-cross"></span>）</span></div>
+      <div class="player" id="p-nought"><span class="mark o">○</span><span>後手（<span id="who-nought"></span>）</span></div>
+      <p id="status" role="status">準備しています…</p>
+      <p id="note"></p>
+      <div class="row">
+        <button type="button" id="undo" disabled>待った</button>
+        <button type="button" id="hint" disabled>ヒント</button>
+      </div>
+    </section>
+
+    <section aria-label="形勢">
+      <div class="head"><h2>形勢</h2><label><input type="checkbox" id="show-eval" checked>表示する</label></div>
+      <div id="eval-body">
+        <div class="meter" aria-hidden="true"><i id="needle" style="left:50%"></i></div>
+        <div class="scale" aria-hidden="true"><span>○ 有利</span><span>互角</span><span>× 有利</span></div>
+        <p id="eval-text">—</p>
+        <p id="exact-text"></p>
+      </div>
+    </section>
+
+    <section aria-label="新しい対局">
+      <h2>新しい対局</h2>
+      <fieldset><legend>あなたの印</legend>
+        <div class="seg">
+          <label><input type="radio" name="side" value="cross" checked>×（先手）</label>
+          <label><input type="radio" name="side" value="nought">○（後手）</label>
+        </div>
+      </fieldset>
+      <fieldset><legend>AI の強さ</legend><div class="seg" id="levels"></div></fieldset>
+      <p id="level-note"></p>
+      <button type="button" id="start">この設定で始める</button>
+    </section>
+
+    <section aria-label="棋譜">
+      <h2>棋譜</h2>
+      <p id="kifu">—</p>
+    </section>
+  </aside>
+</main>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const NAME = (sq) => "abc"[sq % 3] + (Math.floor(sq / 3) + 1);
+const MARK = { cross: "×", nought: "○" };
+const SVG_X = '<svg class="x" viewBox="0 0 100 100" aria-hidden="true"><path d="M12 12 L88 88"/><path d="M88 12 L12 88"/></svg>';
+const SVG_O = '<svg class="o" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="40" transform="rotate(-90 50 50)"/></svg>';
+
+let levels = [];
+let game = { moves: [], human: "cross", level: "5", state: null, busy: false, started: false };
+let hints = null;
+let evalSeq = 0;
+
+async function api(path, data) {
+  const r = await fetch(path, data === undefined ? {} : {
+    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(data),
+  });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || `通信エラー (${r.status})`);
+  return j;
+}
+
+function turnAt(n) { return n % 2 === 0 ? "cross" : "nought"; }
+function levelName() { return (levels.find((l) => l.id === game.level) || {}).name || ""; }
+
+// ---- 盤の構築
+function buildBoard() {
+  const board = $("board");
+  for (let sq = 0; sq < 9; sq++) {
+    const b = document.createElement("button");
+    b.type = "button"; b.className = "cell"; b.dataset.sq = sq;
+    b.addEventListener("click", () => humanMove(sq));
+    board.appendChild(b);
+  }
+  const frame = $("frame");
+  for (let i = 0; i < 3; i++) {
+    const col = document.createElement("span"); col.className = "coord"; col.textContent = "abc"[i];
+    col.style.left = `${5 + 90 * (i + .5) / 3}%`; col.style.top = "2.5%"; frame.appendChild(col);
+    const row = document.createElement("span"); row.className = "coord"; row.textContent = i + 1;
+    row.style.top = `${5 + 90 * (i + .5) / 3}%`; row.style.left = "2.5%"; frame.appendChild(row);
+  }
+}
+
+function render(fresh = -1) {
+  const st = game.state;
+  const cells = $("board").children;
+  const myTurn = st && !st.over && st.turn === game.human && !game.busy && game.started;
+  const last = game.moves.length ? game.moves[game.moves.length - 1] : -1;
+  const hintMap = new Map((hints || []).map((h) => [h.move, h]));
+  for (let sq = 0; sq < 9; sq++) {
+    const c = cells[sq], ch = st ? st.board[sq] : "-";
+    const legal = myTurn && st.legal.includes(sq);
+    c.className = "cell" + (legal ? " legal" : "") + (sq === fresh ? " fresh" : "") + (sq === last ? " last" : "");
+    c.tabIndex = legal ? 0 : -1;
+    c.setAttribute("aria-disabled", legal ? "false" : "true");
+    let html = ch === "X" ? SVG_X : ch === "O" ? SVG_O : legal ? `<span class="ghost">${game.human === "cross" ? SVG_X : SVG_O}</span>` : "";
+    const h = hintMap.get(sq);
+    if (h && legal) {
+      const cls = h.result > 0 ? "win" : h.result < 0 ? "lose" : "draw";
+      const word = h.result > 0 ? "勝ち" : h.result < 0 ? "負け" : "引分";
+      html += `<span class="hint ${cls}${h.best ? " best" : ""}"><b>${word}</b><small>AI ${Math.round(h.prob * 100)}%</small></span>`;
+    }
+    c.innerHTML = html;
+    const who = ch === "X" ? "×" : ch === "O" ? "○" : "空き";
+    c.setAttribute("aria-label", `${NAME(sq)} ${who}${h && legal ? `（${h.result > 0 ? "勝ち" : h.result < 0 ? "負け" : "引き分け"}）` : ""}`);
+  }
+  // 揃った列に線を引く
+  const old = $("strike"); if (old) old.remove();
+  if (st && st.line && st.line.length === 3) {
+    const p = (sq) => [50 + 100 * (sq % 3), 50 + 100 * Math.floor(sq / 3)];
+    let [x1, y1] = p(st.line[0]), [x2, y2] = p(st.line[2]);
+    const dx = (x2 - x1) / 200 * 30, dy = (y2 - y1) / 200 * 30;
+    $("board").insertAdjacentHTML("beforeend",
+      `<svg id="strike" viewBox="0 0 300 300" aria-hidden="true"><line x1="${x1 - dx}" y1="${y1 - dy}" x2="${x2 + dx}" y2="${y2 + dy}"/></svg>`);
+  }
+  // 手番・状況
+  const turn = st && !st.over ? st.turn : null;
+  $("p-cross").classList.toggle("turn", turn === "cross");
+  $("p-nought").classList.toggle("turn", turn === "nought");
+  $("who-cross").textContent = game.human === "cross" ? "あなた" : `AI ${levelName()}`;
+  $("who-nought").textContent = game.human === "nought" ? "あなた" : `AI ${levelName()}`;
+  $("undo").disabled = game.busy || !game.started || !game.moves.some((_, i) => turnAt(i) === game.human);
+  $("hint").disabled = !myTurn;
+  $("kifu").textContent = game.moves.length
+    ? game.moves.map((m, i) => `${i + 1}.${MARK[turnAt(i)]}${NAME(m)}`).join("  ") : "—";
+}
+
+function setStatus(text, note = "", error = false) {
+  $("status").textContent = text; $("status").classList.toggle("error", error); $("note").textContent = note;
+}
+
+function statusFromState() {
+  const st = game.state;
+  if (!st) return;
+  if (st.over) {
+    if (st.winner === "draw") setStatus("引き分けです", "まるばつは両者が最善を尽くすと必ず引き分けになります。");
+    else if (st.winner === game.human) setStatus("あなたの勝ちです！", `AI ${levelName()} に勝ちました。`);
+    else setStatus("AI の勝ちです", "「待った」で戻って、ヒントを見ながら打ち直せます。");
+  } else if (st.turn === game.human) {
+    setStatus(`あなたの番です（${MARK[game.human]}）`, "空いているマスをクリックしてください。");
+  }
+}
+
+// ---- 形勢
+async function updateEval() {
+  if (!$("show-eval").checked || !game.started) return;
+  const seq = ++evalSeq;
+  try {
+    const e = await api("/api/eval", { moves: game.moves });
+    if (seq !== evalSeq) return;
+    $("needle").style.left = `${50 + 46 * e.ai}%`;
+    const a = e.ai;
+    const word = a > 0.6 ? "× が勝ちそう" : a > 0.2 ? "× がやや有利" : a < -0.6 ? "○ が勝ちそう" : a < -0.2 ? "○ がやや有利" : "互角（引き分けの見込み）";
+    $("eval-text").textContent = game.state.over ? "終局" : `AI の判断: ${word}`;
+    const ex = e.exact > 0 ? "× の勝ち" : e.exact < 0 ? "○ の勝ち" : "引き分け";
+    $("exact-text").textContent = game.state.over ? "" : `完全読み: 両者最善なら ${ex}`;
+  } catch (err) { /* 形勢は表示できなくても対局は続けられる */ }
+}
+
+// ---- 対局の進行
+async function refresh(fresh) {
+  hints = null;
+  game.state = await api("/api/state", { moves: game.moves });
+  render(fresh); statusFromState(); updateEval();
+}
+
+async function aiMove() {
+  game.busy = true; render();
+  setStatus("AI が考えています…");
+  try {
+    const t0 = performance.now();
+    const r = await api("/api/ai", { moves: game.moves, level: game.level });
+    const wait = 350 - (performance.now() - t0); // 速すぎると打たれたことに気づきにくい
+    if (wait > 0) await new Promise((res) => setTimeout(res, wait));
+    game.moves = r.moves; game.state = r; hints = null;
+    $("note").textContent = `AI は ${NAME(r.move)} に打ちました。`;
+  } catch (err) {
+    game.busy = false; render(); setStatus("AI の手を取得できませんでした", err.message, true); return;
+  }
+  game.busy = false;
+  const note = $("note").textContent;
+  render(game.moves[game.moves.length - 1]); statusFromState();
+  if (!game.state.over) $("note").textContent = note;
+  updateEval();
+}
+
+async function humanMove(sq) {
+  const st = game.state;
+  if (!st || st.over || game.busy || !game.started || st.turn !== game.human || !st.legal.includes(sq)) return;
+  game.moves = game.moves.concat([sq]);
+  game.busy = true;
+  try { await refresh(sq); } catch (err) { game.moves.pop(); game.busy = false; setStatus("エラー", err.message, true); render(); return; }
+  game.busy = false;
+  if (!game.state.over) await aiMove(); else render();
+}
+
+async function start() {
+  game = { moves: [], human: document.querySelector("input[name=side]:checked").value,
+           level: document.querySelector("input[name=level]:checked").value, state: null, busy: false, started: true };
+  $("needle").style.left = "50%";
+  await refresh();
+  if (game.state.turn !== game.human) await aiMove();
+}
+
+async function undo() {
+  if (game.busy) return;
+  const moves = game.moves.slice();
+  // 自分の直前の手まで戻す（AI の応手も一緒に取り消す）
+  while (moves.length && turnAt(moves.length - 1) !== game.human) moves.pop();
+  moves.pop();
+  game.moves = moves;
+  await refresh();
+  setStatus(`あなたの番です（${MARK[game.human]}）`, "1 手戻しました。");
+}
+
+async function showHint() {
+  if (game.busy) return;
+  try {
+    const r = await api("/api/hint", { moves: game.moves });
+    hints = r.hints; render();
+    $("note").textContent = "各マスに打った場合の、両者最善での結果です（枠付きが最善）。AI % は AI の直感の確率。";
+  } catch (err) { setStatus("ヒントを取得できませんでした", err.message, true); }
+}
+
+// ---- 初期化
+async function init() {
+  buildBoard();
+  $("start").addEventListener("click", start);
+  $("undo").addEventListener("click", undo);
+  $("hint").addEventListener("click", showHint);
+  $("show-eval").addEventListener("change", () => {
+    $("eval-body").hidden = !$("show-eval").checked;
+    updateEval();
+  });
+  try {
+    levels = (await api("/api/config")).levels;
+  } catch (err) { setStatus("サーバーに接続できません", "scripts/play.py が動いているか確認してください。", true); return; }
+  $("levels").innerHTML = levels.map((l) =>
+    `<label><input type="radio" name="level" value="${l.id}"${l.id === "5" ? " checked" : ""}>${l.name}</label>`).join("");
+  const showNote = () => {
+    const l = levels.find((x) => x.id === document.querySelector("input[name=level]:checked").value);
+    $("level-note").textContent = l ? l.note : "";
+  };
+  document.querySelectorAll("input[name=level]").forEach((el) => el.addEventListener("change", showNote));
+  showNote();
+  game.state = await api("/api/state", { moves: [] });
+  render();
+  setStatus("印と強さを選んで「この設定で始める」を押してください");
+}
+init();
+</script>
+</body>
+</html>

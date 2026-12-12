@@ -1,0 +1,14 @@
+# --- 盤面・完全読み・共通（フェーズ1〜）
+numpy>=2.0
+pyyaml>=6.0
+tqdm>=4.66
+pytest>=8.0
+
+# --- 学習（フェーズ3〜）
+# まるばつのネットは小さいので CPU 版で十分（GPU 版より速いことが多い）。
+#   pip install torch --index-url https://download.pytorch.org/whl/cpu
+torch>=2.7
+tensorboard>=2.16
+
+# --- 仕上げ（フェーズ5）
+flask>=3.0            # ブラウザ対戦画面（scripts/play.py）
